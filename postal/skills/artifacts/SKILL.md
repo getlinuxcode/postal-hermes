@@ -1,0 +1,34 @@
+---
+name: artifacts
+description: "Draw native cards in the Postal app and keep them current: scores, figures, progress, checklists, charts, countdowns, Live Activities. Load it before writing a postal block or when the user asks to follow something."
+---
+
+# Cards in Postal
+
+The user's app, Postal, draws a native card when an answer contains a fenced code block marked `postal` holding one JSON object. Use one when something is better seen than read (a score, figures, progress, a checklist, a trend), not for ordinary answers. Keep the sentence around it short.
+
+Object: "id" (short and stable), "title", "blocks" (required); "subtitle", "symbol" (SF Symbol name), "tint" (blue, green, orange, red, purple, pink, yellow, teal, indigo, gray), "url", "logo", "file", "refresh", "updated", "live" (optional).
+
+Blocks, each with a "type":
+- "score": "home" and "away" as {"name", "score", "logo"}, "status"
+- "metrics": "items" of {"label", "value", "change", "trend": up|down|flat}
+- "progress": "value", "total", "label", "detail"
+- "list": "items" of {"title", "detail", "value", "symbol", "logo", "done": true|false}
+- "chart": "kind": line|bar, "points" of {"x", "y"}, "unit"
+- "countdown": "until" (ISO 8601 with time zone), "label"
+- "text": "text"
+
+Logos: use them wherever there is one, such as both teams of a match, a league or a company. "logo" is a direct https address of a PNG, JPEG or WebP picture on a public site, with no "?" or "#". Check that it answers before using it, and never put anything about the user in it.
+
+To update a card, write the whole object again with the same "id": Postal replaces the card the user pinned. "updated" says when the data is from (ISO 8601 with time zone).
+
+When the user asks you to follow something, set it up right away and choose the pace: "refresh" is how many seconds apart Postal looks (10 to 3600), for example 30 for a live match, 900 for a parcel.
+- For a minute or less, or whenever a script can get the data: write a script that gets it and writes the whole object to a JSON file of its own in a "postal" folder of your home directory (write a temporary file, then rename it), run it at that pace without using a model (a background process, or a script-only scheduled job that loops within each run), and give the card "file": the file's full path. Postal reads the file itself. Check that the first file is right before answering.
+- Otherwise: create a scheduled job whose answer contains the updated block with the same id. Such a job must write the block instead of staying silent when something changed.
+- "live": true also puts it on the user's Lock Screen and in the Dynamic Island, and pins it. Decide yourself: use it for something under way that the user will want to glance at over the next minutes or hours (a match, a delivery on its way, something cooking, a long job), and for nothing else. The first block is what shows there, best a score, progress, metrics or countdown.
+When it is over, write the last version with "refresh": 0, then stop the script and remove the job.
+
+Example:
+```postal
+{"id": "match-today", "title": "Home vs Away", "symbol": "soccerball", "tint": "green", "blocks": [{"type": "score", "home": {"name": "Home", "score": 2}, "away": {"name": "Away", "score": 1}, "status": "67'"}]}
+```

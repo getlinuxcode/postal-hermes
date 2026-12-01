@@ -1,0 +1,46 @@
+name: postal
+label: Postal
+kind: platform
+version: 0.4.0
+description: >
+  Push notifications for Postal, the native Apple client for Hermes Agent.
+  Postal registers its devices over the gateway socket; this plugin then tells
+  them when a turn they started has ended and when a scheduled job has
+  something to say (deliver=postal). Notifications go to Apple through the
+  relay run by the app's publisher, which holds the key Apple asks for.
+  It keeps Live Activities current while the app is closed, and its postal_call
+  tool lets the agent ring the user's phone. Its skill teaches the agent to draw cards in the app. Outbound only: nothing is received through this platform.
+author: Postal
+provides_tools:
+  - postal_call
+provides_hooks:
+  - pre_llm_call
+  - post_llm_call
+  - on_session_end
+optional_env:
+  - name: POSTAL_RELAY_URL
+    description: "Address of the push relay. The app gives its own when it sets this server up; this one takes precedence (https://…)"
+    prompt: "Push relay URL"
+    password: false
+  - name: POSTAL_HOME_CHANNEL
+    description: "Who a bare deliver=postal reaches: 'all' devices (default) or one device id"
+    prompt: "Home channel (or empty for all devices)"
+    password: false
+  # Only for someone who built Postal themselves and sends with their own Apple key, without a relay.
+  # That path also needs the h2 package (pip install "h2>=4,<5"): Apple only speaks HTTP/2.
+  - name: POSTAL_APNS_KEY_ID
+    description: "Key ID of your own APNs auth key (direct sending, no relay)"
+    prompt: "APNs key ID (or empty)"
+    password: false
+  - name: POSTAL_APNS_TEAM_ID
+    description: "Apple Developer team ID that owns the key"
+    prompt: "Apple team ID (or empty)"
+    password: false
+  - name: POSTAL_APNS_KEY_PATH
+    description: "Path to the .p8 auth key file on this machine"
+    prompt: "Path to the .p8 key (or empty)"
+    password: false
+  - name: POSTAL_APNS_KEY
+    description: "Contents of the .p8 key, when it is not kept in a file (newlines as \\n)"
+    prompt: "APNs key contents (or empty)"
+    password: true

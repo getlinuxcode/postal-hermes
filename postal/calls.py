@@ -25,6 +25,9 @@ MAX_RULE = 200
 _STATE_KEY = "calls"
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
+NO_PHONE = ("no phone takes calls yet: tell the user to open Postal on their iPhone, go to Settings > Calls, "
+            "turn on Let Hermes Call, and ask again")
+
 TOOL_NAME = "postal_call"
 TOOL_DESCRIPTION = (
     "Call the user on their phone, in the Postal app. It rings like a phone call and you then talk with them by voice. "
@@ -152,6 +155,8 @@ class Caller:
         client = self._client()
         if client is None:
             return {"ok": False, "error": "no relay or APNs key is configured"}
+        if not self.phones():
+            return {"ok": False, "error": NO_PHONE}
         if test_device is None and self._rules is not None and self._rules.is_quiet():
             return {"ok": False, "error": "the user does not want to be called at this hour; send a message instead"}
         with self._lock:

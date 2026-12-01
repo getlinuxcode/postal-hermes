@@ -1,7 +1,7 @@
 name: postal
 label: Postal
 kind: platform
-version: 0.4.0
+version: 0.4.1
 description: >
   Push notifications for Postal, the native Apple client for Hermes Agent.
   Postal registers its devices over the gateway socket; this plugin then tells

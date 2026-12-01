@@ -106,6 +106,8 @@ class PluginTests(unittest.TestCase):
                                              "live.register", "live.unregister",
                                              "calls.get", "calls.set", "calls.test"})
         self.assertEqual(set(self.ctx.tools), {"postal_call"})
+        # Offered before any phone takes calls, so that the agent can say what is missing.
+        self.assertIsNone(self.ctx.tools["postal_call"].get("check_fn"))
         self.assertEqual(set(self.ctx.hooks), {"pre_llm_call", "post_llm_call", "on_session_end"})
         (platform,) = self.ctx.platforms
         self.assertEqual(platform["name"], "postal")

@@ -35,7 +35,7 @@ from .relay import RelayClient
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 MAX_MESSAGE_LENGTH = 4096
 # Where the app's relay is kept, once the app has said. ``POSTAL_RELAY_URL`` takes precedence.
 _RELAY_KEY = "relay"
@@ -52,7 +52,8 @@ PROMPT_SECTION = (
     "The user reads you in Postal, an app for iPhone, iPad and Mac. It draws a native card from a fenced code block marked "
     "`postal`. Use one when something is better seen than read (a score, figures, progress, a checklist, a trend) or when the "
     "user asks to follow something, not for ordinary answers. Load the skill `postal:artifacts` first: it says what a card holds "
-    "and how to keep it current."
+    "and how to keep it current. "
+    f"You can also ring the user's phone with the tool `{TOOL_NAME}` when they ask for a call; look it up if it is not listed."
 )
 
 _notifier: Optional[Notifier] = None
@@ -429,8 +430,9 @@ def register_knowledge(ctx: Any) -> None:
 
 
 def register_tools(ctx: Any) -> None:
-    """Offers the agent its tools. They stay out of reach until there is a phone to ring."""
-    ctx.register_tool(name=TOOL_NAME, toolset="postal", schema=TOOL_SCHEMA, handler=_call_tool, check_fn=_call_available,
+    """Offers the agent its tools, with or without a phone to ring: a conversation keeps the tools it began
+    with, and the agent can say what is missing."""
+    ctx.register_tool(name=TOOL_NAME, toolset="postal", schema=TOOL_SCHEMA, handler=_call_tool,
                       description=TOOL_DESCRIPTION, emoji="📞")
 
 

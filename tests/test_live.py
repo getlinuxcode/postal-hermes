@@ -9,7 +9,7 @@ from hermes_stubs import MemoryStore, device_params
 
 from postal import plugin
 from postal.apns import Result
-from postal.calls import Caller, CallRules
+from postal.calls import NO_PHONE, Caller, CallRules
 from postal.devices import DeviceRegistry
 from postal.live import LiveFollower, cards, live_payload, read_card, without_cards
 from postal.notifier import preview
@@ -215,7 +215,7 @@ class CallTests(unittest.TestCase):
 
     def test_needs_a_phone_and_something_to_say(self):
         self.assertFalse(self.caller.available)
-        self.assertEqual(self.caller.call("a", "b")["error"], "no device takes calls")
+        self.assertEqual(self.caller.call("a", "b")["error"], NO_PHONE)
         self.assertFalse(self.caller.call(" ", "b")["ok"])
         with self.assertRaisesRegex(ValueError, "voip_token"):
             self.devices.register(device_params(voip_token="nope"))

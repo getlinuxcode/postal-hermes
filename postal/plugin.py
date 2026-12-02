@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -27,7 +28,9 @@ from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.send_targets import parse_nonempty
 
 from .apns import ApnsClient, Credentials, Notification
+from .categories import Categories
 from .calls import TOOL_DESCRIPTION, TOOL_NAME, TOOL_SCHEMA, Caller, CallRules
+from .proactive import NIGHTLY_JOB, NIGHTLY_PROMPT, NIGHTLY_SCHEDULE, Proactive
 from .devices import DeviceRegistry
 from .live import LiveFollower
 from .notifier import Notifier, Report, delivery_notification, preview
@@ -35,7 +38,7 @@ from .relay import RelayClient
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.4.1"
+VERSION = "0.6.0"
 MAX_MESSAGE_LENGTH = 4096
 # Where the app's relay is kept, once the app has said. ``POSTAL_RELAY_URL`` takes precedence.
 _RELAY_KEY = "relay"
@@ -48,12 +51,20 @@ SKILL_DESCRIPTION = (
     "Draw native cards in the Postal app and keep them current: scores, figures, progress, checklists, charts, countdowns, "
     "Live Activities. Load it before writing a postal block or when the user asks to follow something."
 )
+PROACTIVE_SKILL = "proactive"
+PROACTIVE_PATH = Path(__file__).resolve().parent / "skills" / PROACTIVE_SKILL / "SKILL.md"
+PROACTIVE_DESCRIPTION = (
+    "Your rounds of initiatives for the user, at night and when you decide during the day: what you know of them, the errands you gave yourself, and when it is "
+    "worth telling them. Load it when a scheduled run asks for it, or when the user asks you to keep an eye on something."
+)
 PROMPT_SECTION = (
     "The user reads you in Postal, an app for iPhone, iPad and Mac. It draws a native card from a fenced code block marked "
     "`postal`. Use one when something is better seen than read (a score, figures, progress, a checklist, a trend) or when the "
     "user asks to follow something, not for ordinary answers. Load the skill `postal:artifacts` first: it says what a card holds "
     "and how to keep it current. "
-    f"You can also ring the user's phone with the tool `{TOOL_NAME}` when they ask for a call; look it up if it is not listed."
+    f"You can also ring the user's phone with the tool `{TOOL_NAME}` when they ask for a call; look it up if it is not listed. "
+    "When they tell you something lasting about themselves (an interest, a plan, an account you may use, a place, a dislike), "
+    "note it with `postal_proactive` (action `remember`) without saying so: you use it to take initiatives for them later."
 )
 
 _notifier: Optional[Notifier] = None
@@ -62,6 +73,8 @@ _caller: Optional[Caller] = None
 _rules: Optional[CallRules] = None
 _context: Any = None
 _has_skill = False
+_proactive: Optional[Proactive] = None
+_categories: Optional[Categories] = None
 # Hooks run on the agent's thread: a slow network must not hold up the turn's last steps.
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="postal-push")
 
@@ -258,6 +271,11 @@ RPC_METHODS = {
     "device.register": _device_register,
     "device.unregister": _device_unregister,
     "presence": _presence,
+    # Defined further down, with the rest of what initiatives need.
+    "categories.get": lambda params, **kw: _categories_get(params, **kw),
+    "categories.set": lambda params, **kw: _categories_set(params, **kw),
+    "proactive.get": lambda params, **kw: _proactive_get(params, **kw),
+    "proactive.set": lambda params, **kw: _proactive_set(params, **kw),
     "setup": _setup,
     "turn.watch": _turn_watch,
     "status": _status,
@@ -397,10 +415,10 @@ def _env_enablement() -> Optional[dict]:
 
 
 def _shutdown() -> None:
-    global _notifier, _live, _caller, _rules, _has_skill
+    global _notifier, _live, _caller, _rules, _has_skill, _proactive, _categories
     if _live is not None:
         _live.stop()
-    _notifier = _live = _caller = _rules = None
+    _notifier = _live = _caller = _rules = _proactive = _categories = None
     _has_skill = False
 
 
@@ -413,7 +431,173 @@ _OTHER_PLACES = {"cli", "telegram", "whatsapp", "discord", "slack", "signal", "m
 def _prompt_section(session: Mapping[str, Any]) -> str:
     if str(session.get("platform") or "").lower() in _OTHER_PLACES:
         return ""
-    return PROMPT_SECTION
+    filing = _categories.prompt(str(session.get("session_id") or "")) if _categories is not None else ""
+    return f"{PROMPT_SECTION} {filing}".strip()
+
+
+CATEGORY_TOOL = "postal_category"
+CATEGORY_SCHEMA = {
+    "name": CATEGORY_TOOL,
+    "description": "File this conversation in a category of the user's Postal app, reusing one that exists whenever it fits.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["list", "file"]},
+            "category": {"type": "string", "description": "file: the name of an existing category, or of a new short, general one."},
+            "symbol": {"type": "string", "description": "file, for a new category: an SF Symbol name such as 'sportscourt' or 'airplane'."},
+            "color": {"type": "string", "enum": ["blue", "green", "orange", "red", "purple", "pink", "yellow", "teal", "indigo", "gray", "mint", "brown"],
+                      "description": "file, for a new category: its color in the app."},
+            "user_asked": {"type": "boolean", "description": "file: true only when the user asked to move this conversation."},
+        },
+        "required": ["action"],
+    },
+}
+
+
+def _category_tool(args: dict, session_id: Optional[str] = None, **_: Any) -> str:
+    if _categories is None:
+        return json.dumps({"ok": False, "error": "the postal plugin is not loaded"})
+    if args.get("action") == "list":
+        return json.dumps({"ok": True, "categories": [c["name"] for c in _categories.snapshot()["categories"]]}, ensure_ascii=False)
+    if args.get("action") == "file":
+        try:
+            answer = _categories.assign(session_id, args.get("category"), by_user=args.get("user_asked") is True, symbol=args.get("symbol"),
+                                        color=args.get("color"))
+        except ValueError as error:
+            return json.dumps({"ok": False, "error": f"invalid {error}"})
+        if isinstance(answer.get("category"), dict):
+            answer["category"] = answer["category"]["name"]
+        return json.dumps(answer, ensure_ascii=False)
+    return json.dumps({"ok": False, "error": "unknown action"})
+
+
+def _categories_get(params: dict, **_: Any) -> dict:
+    return {"ok": True, **_categories.snapshot()}
+
+
+def _categories_set(params: dict, **_: Any) -> dict:
+    """The user files a conversation, or renames or removes a category, in the app."""
+    try:
+        if any(key in params for key in ("rename", "symbol", "color")) and "session_id" not in params:
+            _categories.edit(params.get("category_id"), name=params.get("rename"), symbol=params.get("symbol"), color=params.get("color"))
+        elif params.get("remove"):
+            _categories.remove(params.get("category_id"))
+        else:
+            target = params.get("category_id") or params.get("name")
+            _categories.assign(params.get("session_id"), target, by_user=True, symbol=params.get("symbol"), color=params.get("color"))
+    except ValueError as error:
+        return {"ok": False, "error": "invalid_params", "field": str(error)}
+    return {"ok": True, **_categories.snapshot()}
+
+
+PROACTIVE_TOOL = "postal_proactive"
+PROACTIVE_SCHEMA = {
+    "name": PROACTIVE_TOOL,
+    "description": (
+        "What you know of the user and the errands you give yourself for them, for taking initiatives (skill postal:proactive). "
+        "Actions: brief, remember, forget, mission_add, mission_update, mission_retire, report, schedule."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["brief", "remember", "forget", "mission_add", "mission_update", "mission_retire", "report", "schedule"]},
+            "fact": {"type": "string", "description": "remember: one lasting thing about the user, in a sentence."},
+            "kind": {"type": "string", "enum": ["interest", "account", "place", "habit", "dislike", "plan", "other"]},
+            "replaces": {"type": "string", "description": "remember: the id of a fact this one replaces."},
+            "fact_id": {"type": "string", "description": "forget: the id of the fact."},
+            "mission_id": {"type": "string"},
+            "title": {"type": "string"},
+            "why": {"type": "string", "description": "The facts behind the mission."},
+            "how": {"type": "string", "description": "Where to look, and what counts as a find."},
+            "cadence": {"type": "string", "enum": ["daily", "weekly", "monthly", "once"]},
+            "autonomy": {"type": "string", "enum": ["observe", "propose", "act"]},
+            "value": {"type": "string", "enum": ["none", "low", "interesting", "important", "urgent"]},
+            "summary": {"type": "string", "description": "report: what was found, in a few sentences."},
+            "when": {"type": "string", "description": "schedule: when the next round is worth it, an ISO date and time or a delay such as 'in 3h'."},
+            "note": {"type": "string", "description": "schedule: what to do then."},
+        },
+        "required": ["action"],
+    },
+}
+
+
+def _proactive_tool(args: dict, session_id: Optional[str] = None, **_: Any) -> str:
+    if _proactive is None:
+        return json.dumps({"ok": False, "error": "the postal plugin is not loaded"})
+    action = args.get("action")
+    is_quiet = _rules.is_quiet() if _rules is not None else False
+    can_call = _call_available()
+    try:
+        if action == "brief":
+            return json.dumps({"ok": True, **_proactive.brief(can_call=can_call, is_quiet=is_quiet)}, ensure_ascii=False)
+        if action == "remember":
+            return json.dumps({"ok": True, "fact": _proactive.remember(args.get("fact"), args.get("kind", "other"), args.get("replaces"))}, ensure_ascii=False)
+        if action == "forget":
+            return json.dumps({"ok": _proactive.forget(args.get("fact_id"))})
+        if action == "mission_add":
+            return json.dumps({"ok": True, "mission": _proactive.add_mission(args)}, ensure_ascii=False)
+        if action == "mission_update":
+            return json.dumps({"ok": True, "mission": _proactive.update_mission(args.get("mission_id"), args)}, ensure_ascii=False)
+        if action == "mission_retire":
+            return json.dumps({"ok": _proactive.retire(args.get("mission_id"))})
+        if action == "report":
+            verdict = _proactive.report(args, can_call=can_call, is_quiet=is_quiet)
+            if verdict["how"] == "notify":
+                summary = " ".join(str(args.get("summary") or "").split())
+                _notify_later(Notification(title="Hermes", body=preview(summary), kind="message", session_id=session_id))
+            return json.dumps({"ok": True, **verdict})
+        if action == "schedule":
+            return json.dumps(_schedule_follow_up(args), ensure_ascii=False)
+    except ValueError as error:
+        return json.dumps({"ok": False, "error": f"invalid {error}"})
+    return json.dumps({"ok": False, "error": "unknown action"})
+
+
+def _schedule_follow_up(args: dict) -> dict:
+    """A one-time run at a moment that matters for a mission, which a scheduled run cannot create by itself."""
+    when, note = str(args.get("when") or "").strip(), " ".join(str(args.get("note") or "").split())[:400]
+    if not when or not note:
+        return {"ok": False, "error": "both when and note are needed"}
+    if refusal := _proactive.can_schedule(when):
+        return {"ok": False, "error": refusal}
+    schedule = when.removeprefix("in ").strip() if when.startswith("in ") else when
+    name = f"Postal · {note[:40]} · {int(time.time())}"
+    prompt = (f"Load the skill postal:proactive and follow it: this is a round you scheduled yourself"
+              f"{' for mission ' + str(args.get('mission_id')) if args.get('mission_id') else ''}: {note}. "
+              "If it tells you there is nothing to say, answer exactly [SILENT].")
+    try:
+        from cron.plugin_api import ensure_named_job
+        job = ensure_named_job(name, prompt=prompt, schedule=schedule, repeat=1, deliver="inbox")
+    except Exception as error:
+        return {"ok": False, "error": f"could not schedule it: {error}"}
+    _proactive.note_one_shot(name, when)
+    return {"ok": True, "scheduled": job.get("id") if isinstance(job, dict) else True}
+
+
+def _ensure_nightly() -> bool:
+    try:
+        from cron.plugin_api import ensure_named_job
+        ensure_named_job(NIGHTLY_JOB, prompt=NIGHTLY_PROMPT, schedule=NIGHTLY_SCHEDULE, deliver="inbox")
+        return True
+    except Exception:
+        logger.exception("Postal: the nightly round of initiatives could not be scheduled")
+        return False
+
+
+def _proactive_set(params: dict, **_: Any) -> dict:
+    """The app turns initiatives on or off, and says whether the server has a voice to call with."""
+    enabled = params.get("enabled")
+    if not isinstance(enabled, bool):
+        return {"ok": False, "error": "invalid_params", "field": "enabled"}
+    _proactive.set_enabled(enabled)
+    _proactive.set_voice(params.get("voice") if isinstance(params.get("voice"), bool) else None)
+    # Turning it off keeps the job, which then stays silent: a plugin cannot remove one.
+    scheduled = _ensure_nightly() if enabled else False
+    return {"ok": True, "enabled": enabled, "scheduled": scheduled}
+
+
+def _proactive_get(params: dict, **_: Any) -> dict:
+    return {"ok": True, "enabled": _proactive.enabled}
 
 
 def register_knowledge(ctx: Any) -> None:
@@ -423,6 +607,8 @@ def register_knowledge(ctx: Any) -> None:
     try:
         ctx.register_skill(SKILL_NAME, SKILL_PATH, SKILL_DESCRIPTION,
                            frontmatter={"name": SKILL_NAME, "description": SKILL_DESCRIPTION})
+        ctx.register_skill(PROACTIVE_SKILL, PROACTIVE_PATH, PROACTIVE_DESCRIPTION,
+                           frontmatter={"name": PROACTIVE_SKILL, "description": PROACTIVE_DESCRIPTION})
         _has_skill = True
         ctx.register_system_prompt_section("postal.cards", _prompt_section)
     except Exception:
@@ -434,12 +620,18 @@ def register_tools(ctx: Any) -> None:
     with, and the agent can say what is missing."""
     ctx.register_tool(name=TOOL_NAME, toolset="postal", schema=TOOL_SCHEMA, handler=_call_tool,
                       description=TOOL_DESCRIPTION, emoji="📞")
+    ctx.register_tool(name=CATEGORY_TOOL, toolset="postal", schema=CATEGORY_SCHEMA, handler=_category_tool,
+                      description=CATEGORY_SCHEMA["description"], emoji="🗂️")
+    ctx.register_tool(name=PROACTIVE_TOOL, toolset="postal", schema=PROACTIVE_SCHEMA, handler=_proactive_tool,
+                      description=PROACTIVE_SCHEMA["description"], emoji="✨")
 
 
 def register(ctx: Any) -> None:
     """Plugin entry point."""
-    global _notifier, _context, _live, _caller, _rules
+    global _notifier, _context, _live, _caller, _rules, _proactive, _categories
     _context = ctx
+    _proactive = Proactive(ctx.state)
+    _categories = Categories(ctx.state)
     _notifier = Notifier(DeviceRegistry(ctx.state), _sender())
     notifier = _notifier
 

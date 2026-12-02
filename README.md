@@ -8,7 +8,14 @@ app for iPhone, iPad and Mac:
 - cards on the Lock Screen (Live Activities) that stay current while the app is not running;
 - a `postal_call` tool that rings the user's phone: at most four times an hour, two minutes apart,
   never in the user's quiet hours, and only on a device whose user turned **Let Hermes Call** on;
-- a skill, `postal:artifacts`, that teaches the agent to draw native cards in the app and keep them current.
+- a skill, `postal:artifacts`, that teaches the agent to draw native cards in the app and keep them current;
+- categories: the agent files each conversation in one of a few categories shared with the app, reusing
+  one that fits before making a new one, and leaves a conversation where the user put it;
+- initiatives: from what it learns of the user, the agent gives itself errands and runs them on a nightly
+  round (`Postal · initiatives`, delivered to the Inbox) and on rounds it schedules itself during the day,
+  at most five in 24 hours. It tells the user only what is worth it: the `postal_proactive` tool keeps what
+  it learns and holds it to two notifications a day and one call a week, never in quiet hours. The app turns the round on; turned off, it stays silent. Other plugins' scheduled
+  jobs are left alone.
 
 Notifications reach Apple through a relay run by the app's publisher, which holds the key Apple
 asks for. What a notification says is encrypted on this server with a key the device sent when it
@@ -57,6 +64,8 @@ Methods on the gateway socket, under `plugin.postal.`:
 | `live.unregister` | `device_id`, `card_id` | Stop |
 | `calls.get`, `calls.set` | `rules`, `quiet` | When the user wants to be called, in their own words, and the hours they never do (`from`, `to`, `tz`) |
 | `calls.test` | `device_id`, `opening` | Ring that device now |
+| `categories.get`, `categories.set` | `session_id`, `category_id` or `name`; or `category_id` with `rename`, `symbol`, `color`, `remove` | The categories and which conversation is in which; the user's filing, which the agent then keeps |
+| `proactive.get`, `proactive.set` | `enabled`, `voice` | Whether the agent takes initiatives; turning it on schedules the nightly round. `voice` says whether the server can speak, without which it does not call |
 | `setup` | `relay` | Say which relay (`https://…`) carries notifications |
 | `status` | | The plugin's version, whether it can send, and how many devices are registered |
 | `test` | `device_id` | Send one notification to that device |

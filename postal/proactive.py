@@ -150,9 +150,10 @@ class Proactive:
 
     # -- Speaking up ------------------------------------------------------------------
 
-    def report(self, params: Mapping[str, Any], *, can_call: bool, is_quiet: bool) -> dict:
+    def report(self, params: Mapping[str, Any], *, can_call: bool, is_quiet: bool, has_inbox: bool = True) -> dict:
         """Notes what a mission found, and says how the user is to hear of it: not at all, in a conversation they
-        will see, with a notification, or by phone."""
+        will see, with a notification, or by phone. Without an inbox, a scheduled run's conversation is not shown
+        in the app, so what is worth a conversation gets a notification instead while the day allows."""
         value = params.get("value", "none")
         if value not in VALUES:
             raise ValueError("value")
@@ -185,6 +186,8 @@ class Proactive:
             how = "notify"
         else:
             how = "conversation"
+        if how == "conversation" and not has_inbox and notifications < MAX_NOTIFICATIONS_PER_DAY and not is_quiet:
+            how = "notify"
         if how != "silent":
             ledger.append({"at": int(now), "how": how, "value": value})
         state["ledger"] = ledger

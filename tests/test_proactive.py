@@ -85,6 +85,9 @@ class ProactiveToolTests(unittest.TestCase):
         sys.modules["cron.plugin_api"] = api
         self.addCleanup(sys.modules.pop, "cron.plugin_api")
         self.addCleanup(sys.modules.pop, "cron")
+        # A Hermes with an inbox, unless a test takes it away.
+        sys.modules["cron.inbox"] = types.ModuleType("cron.inbox")
+        self.addCleanup(sys.modules.pop, "cron.inbox", None)
         self.ctx = FakeContext()
         plugin.register(self.ctx)
         self.addCleanup(plugin._shutdown)
@@ -101,6 +104,22 @@ class ProactiveToolTests(unittest.TestCase):
         self.ctx.rpc["proactive.set"]({"enabled": False})
         self.assertFalse(self.call(action="brief")["enabled"])
         self.assertEqual(self.ctx.rpc["proactive.set"]({"enabled": "yes"})["field"], "enabled")
+
+    def test_an_older_hermes_without_an_inbox_gets_jobs_it_accepts(self):
+        sys.modules.pop("cron.inbox")
+        updates = []
+        jobs = types.ModuleType("cron.jobs")
+        jobs.update_job = lambda job_id, changes: updates.append((job_id, changes))
+        sys.modules["cron.jobs"] = jobs
+        self.addCleanup(sys.modules.pop, "cron.jobs")
+        # A job an earlier version made for the inbox is set right.
+        sys.modules["cron.plugin_api"].ensure_named_job = lambda name, **job: self.jobs.append((name, job)) or {
+            "id": "old", "name": name, "deliver": "inbox"}
+        self.assertTrue(self.ctx.rpc["proactive.set"]({"enabled": True})["scheduled"])
+        self.assertEqual(self.jobs[-1][1]["deliver"], "local")
+        self.assertEqual(updates, [("old", {"deliver": "local"})])
+        # Its runs are not shown as conversations, so what is worth one is worth a notification.
+        self.assertEqual(self.call(action="report", value="interesting", summary="A tournament nearby")["how"], "notify")
 
     def test_a_run_learns_works_and_follows_up(self):
         self.assertTrue(self.call(action="remember", fact="Follows PSG", kind="interest")["ok"])

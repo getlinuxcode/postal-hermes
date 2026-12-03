@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -38,7 +39,7 @@ from .relay import RelayClient
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.7.0"
+VERSION = "0.7.2"
 MAX_MESSAGE_LENGTH = 4096
 # Where the app's relay is kept, once the app has said. ``POSTAL_RELAY_URL`` takes precedence.
 _RELAY_KEY = "relay"
@@ -64,7 +65,10 @@ PROMPT_SECTION = (
     "and how to keep it current. "
     f"You can also ring the user's phone with the tool `{TOOL_NAME}` when they ask for a call; look it up if it is not listed. "
     "When they tell you something lasting about themselves (an interest, a plan, an account you may use, a place, a dislike), "
-    "note it with `postal_proactive` (action `remember`) without saying so: you use it to take initiatives for them later."
+    "note it with `postal_proactive` (action `remember`) without saying so: you use it to take initiatives for them later. "
+    "The user watches you work and may write to you meanwhile. On any task of more than a few steps, keep them posted as you "
+    "go: before each new phase, and at least every few tool calls, write one short sentence on what you just found and what "
+    "you do next, then carry on without waiting. Never let minutes pass in silence, and never repeat a sentence you already wrote."
 )
 
 _notifier: Optional[Notifier] = None
@@ -541,7 +545,7 @@ def _proactive_tool(args: dict, session_id: Optional[str] = None, **_: Any) -> s
         if action == "mission_retire":
             return json.dumps({"ok": _proactive.retire(args.get("mission_id"))})
         if action == "report":
-            verdict = _proactive.report(args, can_call=can_call, is_quiet=is_quiet)
+            verdict = _proactive.report(args, can_call=can_call, is_quiet=is_quiet, has_inbox=_cron_target() == "inbox")
             if verdict["how"] == "notify":
                 summary = " ".join(str(args.get("summary") or "").split())
                 _notify_later(Notification(title="Hermes", body=preview(summary), kind="message", session_id=session_id))
@@ -567,21 +571,40 @@ def _schedule_follow_up(args: dict) -> dict:
               "If it tells you there is nothing to say, answer exactly [SILENT].")
     try:
         from cron.plugin_api import ensure_named_job
-        job = ensure_named_job(name, prompt=prompt, schedule=schedule, repeat=1, deliver="inbox")
+        job = ensure_named_job(name, prompt=prompt, schedule=schedule, repeat=1, deliver=_cron_target())
     except Exception as error:
         return {"ok": False, "error": f"could not schedule it: {error}"}
     _proactive.note_one_shot(name, when)
     return {"ok": True, "scheduled": job.get("id") if isinstance(job, dict) else True}
 
 
+def _cron_target() -> str:
+    """Where the plugin's scheduled runs deliver: the inbox, which files them as conversations the app shows, on a
+    Hermes that has one (late November 2026 and after); otherwise ``local``, which an older cron accepts."""
+    try:
+        import importlib
+        importlib.import_module("cron.inbox")
+        return "inbox"
+    except Exception:
+        return "local"
+
+
 def _ensure_nightly() -> bool:
+    target = _cron_target()
     try:
         from cron.plugin_api import ensure_named_job
-        ensure_named_job(NIGHTLY_JOB, prompt=NIGHTLY_PROMPT, schedule=NIGHTLY_SCHEDULE, deliver="inbox")
-        return True
+        job = ensure_named_job(NIGHTLY_JOB, prompt=NIGHTLY_PROMPT, schedule=NIGHTLY_SCHEDULE, deliver=target)
     except Exception:
         logger.exception("Postal: the nightly round of initiatives could not be scheduled")
         return False
+    # An existing job keeps what it was made with: one made for a target this Hermes refuses is set right.
+    if isinstance(job, dict) and job.get("id") and str(job.get("deliver") or "") != target:
+        try:
+            from cron.jobs import update_job
+            update_job(job["id"], {"deliver": target})
+        except Exception:
+            logger.warning("Postal: the nightly round still delivers to %r", job.get("deliver"), exc_info=True)
+    return True
 
 
 def _proactive_set(params: dict, **_: Any) -> dict:
@@ -650,6 +673,11 @@ def register(ctx: Any) -> None:
     ctx.register_hook("post_llm_call", _on_turn_answered)
     ctx.register_hook("on_session_end", _on_turn_over)
     ctx.on_unload(_shutdown)
+    if _proactive.enabled:
+        # Once the gateway is up: sets right a nightly job an earlier version made for a target this Hermes refuses.
+        repair = threading.Timer(30, _ensure_nightly)
+        repair.daemon = True
+        repair.start()
     ctx.register_platform(
         target_ref_syntax_fn=parse_nonempty,
         name="postal", label="Postal", adapter_factory=lambda cfg: PostalAdapter(cfg),

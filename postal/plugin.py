@@ -32,6 +32,7 @@ from .apns import ApnsClient, Credentials, Notification
 from .categories import Categories
 from . import reactions as reaction_rules
 from .reactions import Reactions
+from .memory_view import MemoryView
 from .calls import TOOL_DESCRIPTION, TOOL_NAME, TOOL_SCHEMA, Caller, CallRules
 from .proactive import NIGHTLY_JOB, NIGHTLY_PROMPT, NIGHTLY_SCHEDULE, Proactive
 from .devices import DeviceRegistry
@@ -41,7 +42,7 @@ from .relay import RelayClient
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 MAX_MESSAGE_LENGTH = 4096
 # Where the app's relay is kept, once the app has said. ``POSTAL_RELAY_URL`` takes precedence.
 _RELAY_KEY = "relay"
@@ -282,6 +283,8 @@ RPC_METHODS = {
     "categories.get": lambda params, **kw: _categories_get(params, **kw),
     "reactions.get": lambda params, **kw: _reactions_get(params, **kw),
     "reactions.set": lambda params, **kw: _reactions_set(params, **kw),
+    "memory.get": lambda params, **kw: _memory_get(params, **kw),
+    "memory.edit": lambda params, **kw: _memory_edit(params, **kw),
     "categories.set": lambda params, **kw: _categories_set(params, **kw),
     "proactive.get": lambda params, **kw: _proactive_get(params, **kw),
     "proactive.set": lambda params, **kw: _proactive_set(params, **kw),
@@ -355,6 +358,19 @@ def _react(session_id: str, text: str) -> None:
             _reactions.set(session_id, reaction_rules.key(text), emoji, by="hermes")
     except Exception:
         logger.debug("Postal: no reaction this time", exc_info=True)
+
+
+_memory = MemoryView()
+
+
+def _memory_get(params: dict, **_: Any) -> dict:
+    """What Hermes remembers: who the user is (USER.md) and its own notes (MEMORY.md)."""
+    return {"ok": True, **_memory.get()}
+
+
+def _memory_edit(params: dict, **_: Any) -> dict:
+    """The user corrects, removes or adds an entry, through Hermes's own memory store."""
+    return _memory.edit(params)
 
 
 def _reactions_get(params: dict, **_: Any) -> dict:

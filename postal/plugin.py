@@ -33,6 +33,7 @@ from .categories import Categories
 from . import reactions as reaction_rules
 from .reactions import Reactions
 from .memory_view import MemoryView
+from .vault_edit import VaultEditor
 from .calls import TOOL_DESCRIPTION, TOOL_NAME, TOOL_SCHEMA, Caller, CallRules
 from .proactive import NIGHTLY_JOB, NIGHTLY_PROMPT, NIGHTLY_SCHEDULE, Proactive
 from .devices import DeviceRegistry
@@ -42,7 +43,7 @@ from .relay import RelayClient
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 MAX_MESSAGE_LENGTH = 4096
 # Where the app's relay is kept, once the app has said. ``POSTAL_RELAY_URL`` takes precedence.
 _RELAY_KEY = "relay"
@@ -285,6 +286,7 @@ RPC_METHODS = {
     "reactions.set": lambda params, **kw: _reactions_set(params, **kw),
     "memory.get": lambda params, **kw: _memory_get(params, **kw),
     "memory.edit": lambda params, **kw: _memory_edit(params, **kw),
+    "vault.edit": lambda params, **kw: _vault_edit(params, **kw),
     "categories.set": lambda params, **kw: _categories_set(params, **kw),
     "proactive.get": lambda params, **kw: _proactive_get(params, **kw),
     "proactive.set": lambda params, **kw: _proactive_set(params, **kw),
@@ -371,6 +373,14 @@ def _memory_get(params: dict, **_: Any) -> dict:
 def _memory_edit(params: dict, **_: Any) -> dict:
     """The user corrects, removes or adds an entry, through Hermes's own memory store."""
     return _memory.edit(params)
+
+
+_vault_editor = VaultEditor()
+
+
+def _vault_edit(params: dict, **_: Any) -> dict:
+    """The user corrects a login's site, name or identifier, or sets a new password. Secrets stay here."""
+    return _vault_editor.edit(params)
 
 
 def _reactions_get(params: dict, **_: Any) -> dict:

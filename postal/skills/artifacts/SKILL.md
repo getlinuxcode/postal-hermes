@@ -7,7 +7,7 @@ description: "Draw native cards in the Postal app and keep them current: scores,
 
 The user's app, Postal, draws a native card when an answer contains a fenced code block marked `postal` holding one JSON object. Use one when something is better seen than read (a score, figures, progress, a checklist, a trend), not for ordinary answers. Keep the sentence around it short.
 
-Object: "id" (short and stable), "title", "blocks" (required); "subtitle", "symbol" (SF Symbol name), "tint" (blue, green, orange, red, purple, pink, yellow, teal, indigo, gray), "url", "logo", "file", "refresh", "updated", "live", "pin", "size", "details" (optional).
+Object: "id" (short and stable), "title", "blocks" (required); "subtitle", "symbol" (SF Symbol name), "tint" (blue, green, orange, red, purple, pink, yellow, teal, indigo, gray), "url", "logo", "file", "refresh", "updated", "live", "pin", "size", "details", "inline" (optional).
 
 Blocks, each with a "type":
 - "score": "home" and "away" as {"name", "score", "logo"}, "status"
@@ -17,6 +17,12 @@ Blocks, each with a "type":
 - "chart": "kind": line|bar, "points" of {"x", "y"}, "unit"
 - "countdown": "until" (ISO 8601 with time zone), "label"
 - "text": "text"
+- "image": "url" (a public https address) or "src" (a data:image/…;base64 URL, at most about 1 MB), "caption"
+- "qr": "value" (what the code holds: a link, a ticket number, WIFI:S:name;T:WPA;P:password;;), "label"
+- "barcode": "value", "format": code128|pdf417|aztec, "label"
+- "table": "columns" (headers), "rows" (lists of cells), "total": {"label", "value"}: an invoice, a receipt, a timetable
+
+Cards are not only for following things: show a picture, a code to scan, a receipt or a table right in the answer whenever that reads better than text. Give such a one-off card "inline": true, so the user is not offered to pin it. A code opens full screen, bright, when tapped.
 
 Sizes and page: the user can resize a card by dragging its corner, and open it on a page of its own. Give each block a "size": "small" (shown even at the smallest size; put the one essential block there, such as the score or the main figures), "medium" (the default) or "large" (only once enlarged, such as a chart or a long list). A top-level "size" says which size to show first. "details" is a list of further blocks shown only on the card's page, under all the others: put there what is worth a look but not a glance, such as per-core charts and running processes for a machine, or the scorers and cards of a match. A card the user follows should have them when there is more to tell.
 

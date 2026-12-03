@@ -105,7 +105,7 @@ class PluginTests(unittest.TestCase):
     def test_registers_its_methods_hooks_and_platform(self):
         self.assertEqual(set(self.ctx.rpc), {"setup", "categories.get", "categories.set", "proactive.get", "proactive.set", "device.register", "device.unregister", "presence", "turn.watch", "status", "test",
                                              "live.register", "live.unregister",
-                                             "calls.get", "calls.set", "calls.test"})
+                                             "calls.get", "calls.set", "calls.test", "reactions.get", "reactions.set"})
         self.assertEqual(set(self.ctx.tools), {"postal_call", "postal_proactive", "postal_category"})
         # Offered before any phone takes calls, so that the agent can say what is missing.
         self.assertIsNone(self.ctx.tools["postal_call"].get("check_fn"))

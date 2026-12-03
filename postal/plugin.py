@@ -30,6 +30,8 @@ from gateway.platforms.send_targets import parse_nonempty
 
 from .apns import ApnsClient, Credentials, Notification
 from .categories import Categories
+from . import reactions as reaction_rules
+from .reactions import Reactions
 from .calls import TOOL_DESCRIPTION, TOOL_NAME, TOOL_SCHEMA, Caller, CallRules
 from .proactive import NIGHTLY_JOB, NIGHTLY_PROMPT, NIGHTLY_SCHEDULE, Proactive
 from .devices import DeviceRegistry
@@ -39,7 +41,7 @@ from .relay import RelayClient
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.7.2"
+VERSION = "0.8.0"
 MAX_MESSAGE_LENGTH = 4096
 # Where the app's relay is kept, once the app has said. ``POSTAL_RELAY_URL`` takes precedence.
 _RELAY_KEY = "relay"
@@ -72,6 +74,7 @@ PROMPT_SECTION = (
 )
 
 _notifier: Optional[Notifier] = None
+_reactions: Optional[Reactions] = None
 _live: Optional[LiveFollower] = None
 _caller: Optional[Caller] = None
 _rules: Optional[CallRules] = None
@@ -277,6 +280,8 @@ RPC_METHODS = {
     "presence": _presence,
     # Defined further down, with the rest of what initiatives need.
     "categories.get": lambda params, **kw: _categories_get(params, **kw),
+    "reactions.get": lambda params, **kw: _reactions_get(params, **kw),
+    "reactions.set": lambda params, **kw: _reactions_set(params, **kw),
     "categories.set": lambda params, **kw: _categories_set(params, **kw),
     "proactive.get": lambda params, **kw: _proactive_get(params, **kw),
     "proactive.set": lambda params, **kw: _proactive_set(params, **kw),
@@ -310,14 +315,65 @@ def _notify_later(notification: Notification) -> None:
     _executor.submit(run)
 
 
-def _call_context(**_: Any) -> Optional[dict]:
-    """``pre_llm_call``: reminds the agent when the user wants to be called."""
+def _call_context(session_id: str = "", user_message: Any = None, platform: str = "", **_: Any) -> Optional[dict]:
+    """``pre_llm_call``: reminds the agent when the user wants to be called, passes on the user's reactions, and
+    lets the agent react to the message that just came in."""
+    parts = []
     try:
-        text = _rules.context() if _rules is not None and _call_available() else ""
+        if _rules is not None and _call_available():
+            parts.append(_rules.context())
     except Exception:
         logger.exception("Postal: reading the call rules failed")
-        return None
+    in_postal = str(platform or "").lower() not in _OTHER_PLACES and not _in_scheduled_run()
+    if _reactions is not None and session_id and in_postal:
+        try:
+            parts.append(_reactions.feedback(session_id))
+        except Exception:
+            logger.exception("Postal: reading the reactions failed")
+        text = user_message if isinstance(user_message, str) else ""
+        if text.strip():
+            _executor.submit(_react, session_id, text)
+    text = "\n".join(part for part in parts if part)
     return {"context": text} if text else None
+
+
+REACTION_TASK = "postal_reactions"
+
+
+def _react(session_id: str, text: str) -> None:
+    """The agent's reaction to the user's message, from the cheap model set for Postal's reactions."""
+    llm = getattr(_context, "llm", None)
+    if llm is None or _reactions is None:
+        return
+    try:
+        answer = llm.complete(
+            [{"role": "system", "content": reaction_rules.REACT_PROMPT}, {"role": "user", "content": text[:2000]}],
+            task=REACTION_TASK, max_tokens=8, temperature=0.7, purpose="Postal reaction",
+        )
+        emoji = reaction_rules.pick(getattr(answer, "text", answer))
+        if emoji:
+            _reactions.set(session_id, reaction_rules.key(text), emoji, by="hermes")
+    except Exception:
+        logger.debug("Postal: no reaction this time", exc_info=True)
+
+
+def _reactions_get(params: dict, **_: Any) -> dict:
+    session_id = params.get("session_id")
+    if not isinstance(session_id, str) or not session_id or _reactions is None:
+        return {"ok": False, "error": "invalid_params", "field": "session_id"}
+    return {"ok": True, "reactions": _reactions.get(session_id)}
+
+
+def _reactions_set(params: dict, **_: Any) -> dict:
+    """The user reacts to one of the agent's answers, or takes a reaction back with ``emoji: null``."""
+    if _reactions is None:
+        return {"ok": False, "error": "not_loaded"}
+    try:
+        _reactions.set(str(params.get("session_id") or ""), str(params.get("key") or ""), params.get("emoji"),
+                       by="user", excerpt=str(params.get("excerpt") or ""))
+    except ValueError as error:
+        return {"ok": False, "error": "invalid_params", "field": str(error)}
+    return {"ok": True}
 
 
 def _offer(answer: str) -> None:
@@ -419,10 +475,10 @@ def _env_enablement() -> Optional[dict]:
 
 
 def _shutdown() -> None:
-    global _notifier, _live, _caller, _rules, _has_skill, _proactive, _categories
+    global _notifier, _live, _caller, _rules, _has_skill, _proactive, _categories, _reactions
     if _live is not None:
         _live.stop()
-    _notifier = _live = _caller = _rules = _proactive = _categories = None
+    _notifier = _live = _caller = _rules = _proactive = _categories = _reactions = None
     _has_skill = False
 
 
@@ -651,9 +707,18 @@ def register_tools(ctx: Any) -> None:
 
 def register(ctx: Any) -> None:
     """Plugin entry point."""
-    global _notifier, _context, _live, _caller, _rules, _proactive, _categories
+    global _notifier, _context, _live, _caller, _rules, _proactive, _categories, _reactions
     _context = ctx
     _proactive = Proactive(ctx.state)
+    _reactions = Reactions(ctx.state)
+    try:
+        ctx.register_auxiliary_task(
+            REACTION_TASK, display_name="Postal reactions",
+            description="Picks the emoji Hermes reacts with to your messages in Postal. A small, cheap model is plenty.",
+            inherit_from="title_generation",
+        )
+    except Exception:
+        logger.info("Postal: this Hermes has no auxiliary tasks for plugins; Hermes will not react to messages")
     _categories = Categories(ctx.state)
     _notifier = Notifier(DeviceRegistry(ctx.state), _sender())
     notifier = _notifier

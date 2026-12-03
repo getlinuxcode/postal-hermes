@@ -20,6 +20,11 @@ app for iPhone, iPad and Mac:
   browser tab, so that the agent can create a passkey on a site and sign in with it later without
   asking. The private keys are encrypted on this server (`postal/passkeys.enc`, with its own key) and
   never leave it; Postal lists them and can remove them.
+- automatic model choice: when a conversation is on Auto in Postal, a small, cheap model (the
+  `postal_routing` auxiliary task, set in Hermes like the others) reads each message and says how much
+  model it needs (light, standard or max). The app runs that message alone on the model and reasoning
+  effort it maps to that level, and asks the user before moving up to the largest. The agent can also say
+  that a task turned out harder than its model with the `postal_suggest_model` tool; the app offers the switch.
 - answers from the notification: notifications carry the `POSTAL_REPLY` category, so the user can reply
   to Hermes without opening the app.
 
@@ -74,6 +79,8 @@ Methods on the gateway socket, under `plugin.postal.`:
 | `proactive.get`, `proactive.set` | `enabled`, `voice` | Whether the agent takes initiatives; turning it on schedules the nightly round. `voice` says whether the server can speak, without which it does not call |
 | `passkeys.list` | | The agent's passkeys: site, account, when made and last used. Never the keys |
 | `passkeys.remove` | `id` | Forget one |
+| `route` | `text`, `recent`, `current` | How much model the next message needs: `tier` (`light`, `standard`, `max`), `topic` (`new` or `same`) and a short `reason` |
+| `route.suggestion` | `session_id` | The step up the agent suggested in that conversation since the app last asked, said once |
 | `setup` | `relay` | Say which relay (`https://…`) carries notifications |
 | `status` | | The plugin's version, whether it can send, and how many devices are registered |
 | `test` | `device_id` | Send one notification to that device |

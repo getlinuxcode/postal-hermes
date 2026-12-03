@@ -42,10 +42,11 @@ from .devices import DeviceRegistry
 from .live import LiveFollower
 from .notifier import Notifier, Report, delivery_notification, preview
 from .relay import RelayClient
+from . import routing
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 MAX_MESSAGE_LENGTH = 4096
 # Where the app's relay is kept, once the app has said. ``POSTAL_RELAY_URL`` takes precedence.
 _RELAY_KEY = "relay"
@@ -286,6 +287,8 @@ RPC_METHODS = {
     "categories.get": lambda params, **kw: _categories_get(params, **kw),
     "reactions.get": lambda params, **kw: _reactions_get(params, **kw),
     "reactions.set": lambda params, **kw: _reactions_set(params, **kw),
+    "route": lambda params, **kw: _route(params, **kw),
+    "route.suggestion": lambda params, **kw: _route_suggestion(params, **kw),
     "memory.get": lambda params, **kw: _memory_get(params, **kw),
     "memory.edit": lambda params, **kw: _memory_edit(params, **kw),
     "vault.edit": lambda params, **kw: _vault_edit(params, **kw),
@@ -362,6 +365,46 @@ def _react(session_id: str, text: str) -> None:
             _reactions.set(session_id, reaction_rules.key(text), emoji, by="hermes")
     except Exception:
         logger.debug("Postal: no reaction this time", exc_info=True)
+
+
+ROUTING_TASK = "postal_routing"
+_suggestions = routing.Suggestions()
+
+
+def _route(params: dict, **_: Any) -> dict:
+    """How much model the user's next message needs, from the cheap model set for Postal's routing."""
+    text = params.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return {"ok": False, "error": "invalid_params", "field": "text"}
+    llm = getattr(_context, "llm", None)
+    if llm is None:
+        return {"ok": False, "error": "unavailable", "reason": "this Hermes runs no models for plugins"}
+    try:
+        answer = llm.complete(routing.messages(text, params.get("recent"), params.get("current")),
+                              task=ROUTING_TASK, max_tokens=60, temperature=0, purpose="Postal model routing")
+    except Exception as error:
+        logger.debug("Postal: routing failed", exc_info=True)
+        return {"ok": False, "error": "unavailable", "reason": str(error)[:200]}
+    advice = routing.parse(answer)
+    if advice is None:
+        return {"ok": False, "error": "unreadable"}
+    return {"ok": True, **advice}
+
+
+def _route_suggestion(params: dict, **_: Any) -> dict:
+    """What the agent suggested in this conversation since the app last asked, said once."""
+    session_id = params.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        return {"ok": False, "error": "invalid_params", "field": "session_id"}
+    return {"ok": True, "suggestion": _suggestions.take(session_id)}
+
+
+def _suggest_tool(args: dict, session_id: Optional[str] = None, **_: Any) -> str:
+    try:
+        _suggestions.put(session_id or "", args.get("tier"), args.get("reason"))
+    except ValueError:
+        return json.dumps({"ok": False, "error": "tier must be standard or max, in a Postal conversation"})
+    return json.dumps({"ok": True, "note": "The app will offer the switch after this turn. Carry on."})
 
 
 _memory = MemoryView()
@@ -789,6 +832,8 @@ def register_tools(ctx: Any) -> None:
                       description=CATEGORY_SCHEMA["description"], emoji="🗂️")
     ctx.register_tool(name=PROACTIVE_TOOL, toolset="postal", schema=PROACTIVE_SCHEMA, handler=_proactive_tool,
                       description=PROACTIVE_SCHEMA["description"], emoji="✨")
+    ctx.register_tool(name=routing.SUGGEST_TOOL, toolset="postal", schema=routing.SUGGEST_SCHEMA, handler=_suggest_tool,
+                      description=routing.SUGGEST_SCHEMA["description"], emoji="🧭")
 
 
 def register(ctx: Any) -> None:
@@ -805,6 +850,14 @@ def register(ctx: Any) -> None:
         )
     except Exception:
         logger.info("Postal: this Hermes has no auxiliary tasks for plugins; Hermes will not react to messages")
+    try:
+        ctx.register_auxiliary_task(
+            ROUTING_TASK, display_name="Postal model routing",
+            description="Decides how much model each message needs when a Postal conversation is on Auto. A small, fast model is plenty.",
+            inherit_from="title_generation",
+        )
+    except Exception:
+        logger.info("Postal: this Hermes has no auxiliary tasks for plugins; Auto model choice will use simple rules")
     _categories = Categories(ctx.state)
     _notifier = Notifier(DeviceRegistry(ctx.state), _sender())
     notifier = _notifier

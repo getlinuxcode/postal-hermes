@@ -16,6 +16,12 @@ app for iPhone, iPad and Mac:
   at most five in 24 hours. It tells the user only what is worth it: the `postal_proactive` tool keeps what
   it learns and holds it to two notifications a day and one call a week, never in quiet hours. The app turns the round on; turned off, it stays silent. Other plugins' scheduled
   jobs are left alone.
+- passkeys of the agent's own: the `postal_passkey` tool puts a virtual authenticator on the agent's
+  browser tab, so that the agent can create a passkey on a site and sign in with it later without
+  asking. The private keys are encrypted on this server (`postal/passkeys.enc`, with its own key) and
+  never leave it; Postal lists them and can remove them.
+- answers from the notification: notifications carry the `POSTAL_REPLY` category, so the user can reply
+  to Hermes without opening the app.
 
 Notifications reach Apple through a relay run by the app's publisher, which holds the key Apple
 asks for. What a notification says is encrypted on this server with a key the device sent when it
@@ -66,6 +72,8 @@ Methods on the gateway socket, under `plugin.postal.`:
 | `calls.test` | `device_id`, `opening` | Ring that device now |
 | `categories.get`, `categories.set` | `session_id`, `category_id` or `name`; or `category_id` with `rename`, `symbol`, `color`, `remove` | The categories and which conversation is in which; the user's filing, which the agent then keeps |
 | `proactive.get`, `proactive.set` | `enabled`, `voice` | Whether the agent takes initiatives; turning it on schedules the nightly round. `voice` says whether the server can speak, without which it does not call |
+| `passkeys.list` | | The agent's passkeys: site, account, when made and last used. Never the keys |
+| `passkeys.remove` | `id` | Forget one |
 | `setup` | `relay` | Say which relay (`https://…`) carries notifications |
 | `status` | | The plugin's version, whether it can send, and how many devices are registered |
 | `test` | `device_id` | Send one notification to that device |

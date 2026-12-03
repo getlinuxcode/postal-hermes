@@ -17,7 +17,7 @@ import json
 import os
 from typing import Any, Callable, Optional
 
-from .apns import MAX_PAYLOAD_BYTES, Notification
+from .apns import REPLY_CATEGORY, MAX_PAYLOAD_BYTES, Notification
 
 KEY_BYTES = 32
 NONCE_BYTES = 12
@@ -66,7 +66,8 @@ def sealed_payload(notification: Notification, server_ref: Optional[str], key: b
             postal["server"] = server_ref
         payload = {
             # mutable-content is what makes the device run the app's decrypting code before showing anything.
-            "aps": {"alert": {"title": "Hermes", "loc-key": PLACEHOLDER_KEY}, "sound": "default", "mutable-content": 1},
+            "aps": {"alert": {"title": "Hermes", "loc-key": PLACEHOLDER_KEY}, "sound": "default", "mutable-content": 1,
+                    "category": REPLY_CATEGORY},
             "postal": postal,
         }
         data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

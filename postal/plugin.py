@@ -32,6 +32,7 @@ from .apns import ApnsClient, Credentials, Notification
 from .categories import Categories
 from . import reactions as reaction_rules
 from .reactions import Reactions
+from . import passkeys
 from .memory_view import MemoryView
 from .alerts import ALERT_JOB, ALERT_PROMPT, ALERT_SCHEDULE, CardAlerts, Throttle, hermes_brief
 from .vault_edit import VaultEditor
@@ -44,7 +45,7 @@ from .relay import RelayClient
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 MAX_MESSAGE_LENGTH = 4096
 # Where the app's relay is kept, once the app has said. ``POSTAL_RELAY_URL`` takes precedence.
 _RELAY_KEY = "relay"
@@ -816,6 +817,7 @@ def register(ctx: Any) -> None:
     _rules = CallRules(ctx.state)
     _caller = Caller(notifier.registry, client, notifier.last_seen, rules=_rules)
     register_tools(ctx)
+    passkeys.register(ctx)
     register_knowledge(ctx)
     for name, handler in RPC_METHODS.items():
         ctx.register_rpc(name, handler)

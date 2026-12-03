@@ -64,6 +64,10 @@ class Result:
         return not self.ok and not self.gone and (self.status == 0 or self.status == 429 or self.status >= 500)
 
 
+# The app shows a Reply field on notifications of this category, and sends what is typed to Hermes.
+REPLY_CATEGORY = "POSTAL_REPLY"
+
+
 def build_payload(notification: Notification, server_ref: Optional[str] = None) -> dict[str, Any]:
     """The JSON body for ``notification``. ``postal`` is the app's own part: enough to open the right place."""
     extra = {"kind": notification.kind}
@@ -73,7 +77,7 @@ def build_payload(notification: Notification, server_ref: Optional[str] = None) 
     alert: dict[str, Any] = {"title": notification.title, "body": notification.body}
     if notification.body_key:
         alert = {"title": notification.title, "loc-key": notification.body_key}
-    aps: dict[str, Any] = {"alert": alert, "sound": "default"}
+    aps: dict[str, Any] = {"alert": alert, "sound": "default", "category": REPLY_CATEGORY}
     if notification.session_id:
         # Notifications about one conversation stack together.
         aps["thread-id"] = notification.session_id

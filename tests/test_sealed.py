@@ -28,7 +28,7 @@ class SealedPayloadTests(unittest.TestCase):
         notification = Notification(title="Brief", body="Rain until noon.", kind="cron", session_id="s1", job_id="j1")
         payload = json.loads(sealed_payload(notification, "srv-1", KEY, seal_with=marked))
         self.assertEqual(payload["aps"], {"alert": {"title": "Hermes", "loc-key": PLACEHOLDER_KEY},
-                                          "sound": "default", "mutable-content": 1})
+                                          "sound": "default", "mutable-content": 1, "category": "POSTAL_REPLY"})
         self.assertEqual(set(payload["postal"]), {"v", "sealed", "server"})
         self.assertEqual((payload["postal"]["v"], payload["postal"]["server"]), (1, "srv-1"))
         inside = json.loads(base64.b64decode(payload["postal"]["sealed"])[len(b"sealed:"):])

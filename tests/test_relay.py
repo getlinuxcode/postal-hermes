@@ -93,7 +93,7 @@ class RelayRoundTripTests(unittest.TestCase):
         self.assertEqual([request["path"] for request in received], ["/3/device/" + "ab" * 32, "/3/device/" + "dd" * 32])
         self.assertTrue(all(request["signed"] and request["topic"] == "com.example.Postal" for request in received))
         self.assertEqual(received[0]["payload"], {
-            "aps": {"alert": {"title": "Brief", "body": "Rain until noon."}, "sound": "default"},
+            "aps": {"alert": {"title": "Brief", "body": "Rain until noon."}, "sound": "default", "category": "POSTAL_REPLY"},
             "postal": {"kind": "cron", "job_id": "j1", "server": "srv-1"},
         })
 

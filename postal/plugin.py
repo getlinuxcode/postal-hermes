@@ -33,6 +33,7 @@ from .categories import Categories
 from . import reactions as reaction_rules
 from .reactions import Reactions
 from .memory_view import MemoryView
+from .alerts import ALERT_JOB, ALERT_PROMPT, ALERT_SCHEDULE, CardAlerts, Throttle, hermes_brief
 from .vault_edit import VaultEditor
 from .calls import TOOL_DESCRIPTION, TOOL_NAME, TOOL_SCHEMA, Caller, CallRules
 from .proactive import NIGHTLY_JOB, NIGHTLY_PROMPT, NIGHTLY_SCHEDULE, Proactive
@@ -43,7 +44,7 @@ from .relay import RelayClient
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 MAX_MESSAGE_LENGTH = 4096
 # Where the app's relay is kept, once the app has said. ``POSTAL_RELAY_URL`` takes precedence.
 _RELAY_KEY = "relay"
@@ -500,8 +501,66 @@ def _env_enablement() -> Optional[dict]:
     return seed_extra_from_env((), home_env="POSTAL_HOME_CHANNEL", home_default="all")
 
 
+# -- Alerts from the scripts behind cards ---------------------------------------------
+
+ALERT_SECONDS = 10
+# One card wakes Hermes at most this often: a script repeating the same trouble does not run up a bill.
+HERMES_COOLDOWN = 10 * 60
+_alerts_stop = threading.Event()
+_hermes_throttle = Throttle(HERMES_COOLDOWN)
+
+
+def _alert_folder() -> Path:
+    return Path.home() / "postal"
+
+
+def _watch_alerts(alerts: CardAlerts, stop: threading.Event) -> None:
+    while not stop.wait(ALERT_SECONDS):
+        try:
+            fresh = alerts.scan()
+        except Exception:
+            logger.exception("Postal: reading the cards' alerts failed")
+            continue
+        if fresh:
+            _dispatch_alerts(fresh)
+
+
+def _dispatch_alerts(fresh: list) -> None:
+    for alert in fresh:
+        if alert.for_user:
+            _notify_now(Notification(title=alert.title, body=alert.body, kind="message"))
+    for_hermes = [alert for alert in fresh if alert.for_hermes and _hermes_throttle.allow(alert.card_id)]
+    if for_hermes:
+        _executor.submit(_wake_hermes, for_hermes)
+
+
+def _notify_now(notification: Notification) -> None:
+    """Like ``_notify_later``, but also while the app is open: an alert is worth a banner."""
+    def run() -> None:
+        try:
+            report = _service().deliver(notification)
+            if not report.ok and not report.skipped:
+                logger.warning("Postal: no device took the alert: %s", "; ".join(report.errors))
+        except Exception:
+            logger.exception("Postal: sending an alert failed")
+
+    _executor.submit(run)
+
+
+def _wake_hermes(alerts: list) -> None:
+    """Runs the alert job now, with the alerts: Hermes looks into them and tells the user if it is worth it."""
+    try:
+        from cron.jobs import trigger_job
+        from cron.plugin_api import ensure_named_job
+        job = ensure_named_job(ALERT_JOB, prompt=ALERT_PROMPT, schedule=ALERT_SCHEDULE, deliver="postal")
+        trigger_job(job["id"], extra_prompt=hermes_brief(alerts))
+    except Exception:
+        logger.exception("Postal: Hermes could not be woken for a card's alert")
+
+
 def _shutdown() -> None:
     global _notifier, _live, _caller, _rules, _has_skill, _proactive, _categories, _reactions
+    _alerts_stop.set()
     if _live is not None:
         _live.stop()
     _notifier = _live = _caller = _rules = _proactive = _categories = _reactions = None
@@ -764,6 +823,13 @@ def register(ctx: Any) -> None:
     ctx.register_hook("post_llm_call", _on_turn_answered)
     ctx.register_hook("on_session_end", _on_turn_over)
     ctx.on_unload(_shutdown)
+    global _alerts_stop
+    _alerts_stop.set()
+    # A fresh stop for this load: a watcher left from an earlier one keeps its own, already set.
+    _alerts_stop = threading.Event()
+    watcher = threading.Thread(target=_watch_alerts, args=(CardAlerts(ctx.state, _alert_folder), _alerts_stop),
+                               name="postal-alerts", daemon=True)
+    watcher.start()
     if _proactive.enabled:
         # Once the gateway is up: sets right a nightly job an earlier version made for a target this Hermes refuses.
         repair = threading.Timer(30, _ensure_nightly)

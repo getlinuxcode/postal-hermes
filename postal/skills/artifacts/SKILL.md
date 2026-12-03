@@ -7,7 +7,7 @@ description: "Draw native cards in the Postal app and keep them current: scores,
 
 The user's app, Postal, draws a native card when an answer contains a fenced code block marked `postal` holding one JSON object. Use one when something is better seen than read (a score, figures, progress, a checklist, a trend), not for ordinary answers. Keep the sentence around it short.
 
-Object: "id" (short and stable), "title", "blocks" (required); "subtitle", "symbol" (SF Symbol name), "tint" (blue, green, orange, red, purple, pink, yellow, teal, indigo, gray), "url", "logo", "file", "refresh", "updated", "live", "pin", "size", "details", "inline" (optional).
+Object: "id" (short and stable), "title", "blocks" (required); "subtitle", "symbol" (SF Symbol name), "tint" (blue, green, orange, red, purple, pink, yellow, teal, indigo, gray), "url", "logo", "file", "refresh", "updated", "live", "pin", "size", "details", "inline", "expires", "alerts" (optional).
 
 Blocks, each with a "type":
 - "score": "home" and "away" as {"name", "score", "logo"}, "status"
@@ -34,6 +34,10 @@ When the user asks you to follow something, set it up right away and choose the 
 - For a minute or less, or whenever a script can get the data: write a script that gets it and writes the whole object to a JSON file of its own in a "postal" folder of your home directory (write a temporary file, then rename it), run it at that pace without using a model (a background process, or a script-only scheduled job that loops within each run), and give the card "file": the file's full path. Postal reads the file itself. Check that the first file is right before answering. Start the script so that it starts again on its own after the machine restarts, and write the card's id in a comment at its top, so it can be found and stopped later.
 - Otherwise: create a scheduled job whose answer contains the updated block with the same id. Such a job must write the block instead of staying silent when something changed.
 - "live": true also puts it on the user's Lock Screen and in the Dynamic Island, and pins it. Decide yourself: use it for something under way that the user will want to glance at over the next minutes or hours (a match, a delivery on its way, something cooking, a long job), and for nothing else. The first block is what shows there, best a score, progress, metrics or countdown.
+A card leaves the user's home screen (not the board) a day after its last update, unless a countdown on it is still running. Give "expires" an ISO 8601 date to choose when, or false for a card that should stay, such as one you keep current for good.
+
+Alerts: the script behind a card can raise alerts, with no model involved. Keep a list "alerts" of {"id", "body", "title", "to", "at"} in the card's file (the last ten or so). "to": "me" notifies the user at once (a goal, a red card, full time, a parcel delivered); "hermes" wakes you to look into it and notify the user only if it is worth it (memory over 90 %, a disk filling up, a service down: find the cause and offer what you can do, such as stopping a process); "both" does both. Give each alert an id of its own and keep the same id while the same trouble lasts, so it is told once. The Postal plugin reads the files in ~/postal every 10 seconds. When the user asks to follow something, decide which events deserve an alert and which go to you.
+
 When it is over, write the last version with "refresh": 0, then stop the script and remove the job. When the user deletes a card, Postal asks you to do the same.
 
 Example:
